@@ -70,7 +70,7 @@ async function build(address: string, utxoValues: number[], amountSats: number, 
   return res;
 }
 
-/** Refused for lack of funds, or the PSBT pays at least the requested rate and its reported fee. */
+/** Refused for lack of funds, or the PSBT pays at least the requested rate and exactly its reported fee. */
 function expectFeeHonoured(res: Awaited<ReturnType<typeof build>>, feeRate: number) {
   if (res.statusCode === 409) {
     expect(res.json().error).toBe("InsufficientBalance");
@@ -84,7 +84,7 @@ function expectFeeHonoured(res: Awaited<ReturnType<typeof build>>, feeRate: numb
   const paid = Number(inputs - outputs);
   const vsize = 10.5 + psbt.inputCount * 57.5 + psbt.txOutputs.length * 43;
   expect(paid).toBeGreaterThanOrEqual(Math.ceil(vsize * feeRate));
-  expect(paid).toBeGreaterThanOrEqual(body.feeSats);
+  expect(paid).toBe(body.feeSats);
 }
 
 describe("POST /v1/btc/build fee", () => {
@@ -101,6 +101,16 @@ describe("POST /v1/btc/build fee", () => {
   });
 
   it("adds an input when the 1-input estimate under-selects", async () => {
+    // At 10 sat/vB the 1-input, 1-output fee is 1,110 sats, which 6,000 +
+    // 5,500 covers for a 10,000-sat send. Two inputs need 1,685, which they
+    // don't, so selection pulls the 3,000 as well: three inputs with change
+    // cost 2,690, leaving 1,810 in change.
+    const res = await build(P2WPKH, [6_000, 5_500, 3_000], 10_000, 10);
+    expectFeeHonoured(res, 10);
+    expect(res.json()).toMatchObject({ inputCount: 3, feeSats: 2_690, changeSats: 1_810 });
+  });
+
+  it("reports the fee it pays when two inputs leave no room for change", async () => {
     // At 10 sat/vB, 6,000 + 5,800 covers 10,000 + the old 1,540-sat estimate
     // but not 10,000 + the 2,115-sat fee of the 2-input tx with change, so
     // the old builder dropped the -315 change and paid 1,800 while

@@ -152,7 +152,7 @@ describe("buildUnsignedPsbt — fee covers every selected input", () => {
   /**
    * Either the build is refused for lack of funds, or the PSBT it
    * returns pays (inputs - outputs) at least `feeRate` x its own size
-   * and at least the `feeSats` it reports to the Send review screen.
+   * and exactly the `feeSats` it reports to the Send review screen.
    */
   async function expectFeeHonoured(utxos: BtcUtxo[], amountSats: number, feeRate: number) {
     let built;
@@ -167,7 +167,7 @@ describe("buildUnsignedPsbt — fee covers every selected input", () => {
     const paid = Number(inputs - outputs);
     const vsize = 10.5 + built.inputCount * 57.5 + built.psbt.txOutputs.length * 43;
     expect(paid).toBeGreaterThanOrEqual(Math.ceil(vsize * feeRate));
-    expect(paid).toBeGreaterThanOrEqual(built.feeSats);
+    expect(paid).toBe(built.feeSats);
   }
 
   it("does not underpay when selection needs three inputs", async () => {
@@ -193,6 +193,16 @@ describe("buildUnsignedPsbt — fee covers every selected input", () => {
   }
 
   it("adds an input when the 1-input estimate under-selects", async () => {
+    // At 10 sat/vB the 1-input, 1-output fee is 1,110 sats, which 6,000 +
+    // 5,500 covers for a 10,000-sat send. Two inputs need 1,685, which they
+    // don't, so selection pulls the 3,000 as well: three inputs with change
+    // cost 2,690, leaving 1,810 in change.
+    const utxos = [plain(6_000, "a".repeat(64)), plain(5_500, "b".repeat(64)), plain(3_000, "c".repeat(64))];
+    await expectFeeHonoured(utxos, 10_000, 10);
+    expect(await build(utxos, 10_000, 10)).toMatchObject({ inputCount: 3, feeSats: 2_690, changeSats: 1_810 });
+  });
+
+  it("reports the fee it pays when two inputs leave no room for change", async () => {
     // At 10 sat/vB, 6,000 + 5,800 covers 10,000 + the old 1,540-sat estimate
     // but not 10,000 + the 2,115-sat fee of the 2-input tx with change, so
     // the old builder dropped the -315 change and paid 1,800 while
